@@ -1,0 +1,31 @@
+name: トークン自動更新（50日ごと）
+
+on:
+  schedule:
+    # 毎月1日 0:00 UTC に実行（約30日ごと）
+    - cron: "0 0 1 * *"
+  workflow_dispatch:
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install requests
+
+      - name: トークンを更新して GitHub Secret に保存
+        env:
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          REPO_OWNER:      ${{ github.repository_owner }}
+          REPO_NAME:       ${{ github.event.repository.name }}
+          GH_TOKEN:        ${{ secrets.GH_PAT }}  # Personal Access Token (secrets:write 権限)
+        run: python refresh_token.py
