@@ -5,6 +5,8 @@ Instagram 自動投稿スクリプト
 実行: GitHub Actions が毎日指定時刻に自動実行
 """
 
+from __future__ import annotations
+
 import os
 import csv
 import time
@@ -24,7 +26,8 @@ SCHEDULE_CSV = "posts/schedule.csv"
 def get_today_post() -> dict | None:
     """本日の投稿データを schedule.csv から取得"""
     jst = timezone(timedelta(hours=9))
-    today = datetime.now(jst).strftime("%Y-%m-%d")
+    # 手動実行のときは日付を指定できる（POST_DATE）。定時の実行は今日の行だけ
+    today = os.environ.get("POST_DATE", "").strip() or datetime.now(jst).strftime("%Y-%m-%d")
 
     with open(SCHEDULE_CSV, encoding="utf-8") as f:
         for row in csv.DictReader(f):
@@ -43,6 +46,8 @@ def create_media_container(image_url: str, caption: str) -> str:
             "access_token": ACCESS_TOKEN,
         },
     )
+    if not resp.ok:
+        print(resp.text)
     resp.raise_for_status()
     container_id = resp.json()["id"]
     print(f"[1/2] コンテナ作成OK: {container_id}")
@@ -66,6 +71,38 @@ def wait_until_ready(container_id: str, max_wait: int = 60) -> None:
     raise TimeoutError("コンテナの準備がタイムアウトしました")
 
 
+def create_carousel_container(image_urls: list[str], caption: str) -> str:
+    """カルーセル: 1枚ずつ子のコンテナを作り、まとめのコンテナを返す（2〜10枚）"""
+    children = []
+    for i, url in enumerate(image_urls, 1):
+        resp = requests.post(
+            f"https://graph.facebook.com/v21.0/{IG_USER_ID}/media",
+            data={"image_url": url, "is_carousel_item": "true", "access_token": ACCESS_TOKEN},
+        )
+        if not resp.ok:
+            print(resp.text)
+        resp.raise_for_status()
+        cid = resp.json()["id"]
+        wait_until_ready(cid)
+        print(f"  {i}枚目のコンテナOK: {cid}")
+        children.append(cid)
+    resp = requests.post(
+        f"https://graph.facebook.com/v21.0/{IG_USER_ID}/media",
+        data={
+            "media_type": "CAROUSEL",
+            "children": ",".join(children),
+            "caption": caption,
+            "access_token": ACCESS_TOKEN,
+        },
+    )
+    if not resp.ok:
+        print(resp.text)
+    resp.raise_for_status()
+    container_id = resp.json()["id"]
+    print(f"[1/2] カルーセルのコンテナ作成OK: {container_id}")
+    return container_id
+
+
 def publish_media(container_id: str) -> str:
     """Step 2: コンテナを公開して post_id を返す"""
     resp = requests.post(
@@ -87,17 +124,20 @@ def main():
         print("本日の投稿スケジュールなし。スキップします。")
         return
 
-    image_filename = post["image"].strip()
-    caption        = post["caption"].strip().replace("\\n", "\n")
-    image_url = (
-        f"https://raw.githubusercontent.com/"
-        f"{REPO_OWNER}/{REPO_NAME}/{BRANCH}/posts/images/{image_filename}"
-    )
+    # image 欄に「|」で区切って何枚も書くと、カルーセルで出す
+    filenames = [f.strip() for f in post["image"].split("|") if f.strip()]
+    caption   = post["caption"].strip().replace("\\n", "\n")
+    base = f"https://raw.githubusercontent.com/{REPO_OWNER}/{REPO_NAME}/{BRANCH}/posts/images/"
+    urls = [base + f for f in filenames]
 
-    print(f"投稿開始 [{post['date']}]: {image_filename}")
-    print(f"画像URL: {image_url}")
+    print(f"投稿開始 [{post['date']}]: {len(urls)}枚")
+    for u in urls:
+        print(f"画像URL: {u}")
 
-    container_id = create_media_container(image_url, caption)
+    if len(urls) == 1:
+        container_id = create_media_container(urls[0], caption)
+    else:
+        container_id = create_carousel_container(urls, caption)
     wait_until_ready(container_id)
     post_id = publish_media(container_id)
     print(f"投稿完了! post_id={post_id}")

@@ -4,7 +4,12 @@ on:
   schedule:
     # 毎日 9:00 JST に実行（UTC 0:00）
     - cron: "0 0 * * *"
-  workflow_dispatch:  # 手動実行ボタン（テスト用）
+  workflow_dispatch:  # 手動実行ボタン
+    inputs:
+      date:
+        description: "出す行の日付（YYYY-MM-DD・空なら今日）"
+        required: false
+        default: ""
 
 jobs:
   post:
@@ -29,4 +34,5 @@ jobs:
           REPO_OWNER:      ${{ github.repository_owner }}
           REPO_NAME:       ${{ github.event.repository.name }}
           BRANCH:          ${{ github.ref_name }}
+          POST_DATE:       ${{ github.event.inputs.date }}
         run: python post.py
